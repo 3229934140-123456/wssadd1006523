@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useMemo } from 'react'
 import type {
   CaseInfo,
   Checklist,
@@ -6,7 +6,11 @@ import type {
   InterviewGuide,
   CompareAnnotationType,
   TabKey,
-  NewLead
+  NewLead,
+  AssignedTask,
+  TaskTargetType,
+  TextEvidence,
+  LocationInfo
 } from './types'
 import { useLocalStorage } from './hooks/useStorage'
 import {
@@ -16,8 +20,13 @@ import {
   createEmptyCompareMaterial,
   buildChecklistItemFromAnnotation,
   buildInterviewQuestionFromAnnotation,
-  buildTimeline
+  buildTimeline,
+  createEmptySource,
+  createEmptyTextEvidence,
+  createEmptyLocation,
+  similarity
 } from './utils/generator'
+import { v4 as uuidv4 } from 'uuid'
 import CaseWindow from './components/CaseWindow'
 import CompareWindow from './components/CompareWindow'
 import InterviewWindow from './components/InterviewWindow'
@@ -42,6 +51,10 @@ export default function App() {
   const [interviewGuide, setInterviewGuide] = useLocalStorage<InterviewGuide | null>(
     'hta_interview',
     null
+  )
+  const [assignedTasks, setAssignedTasks] = useLocalStorage<AssignedTask[]>(
+    'hta_tasks',
+    []
   )
   const [toast, setToast] = useState<string | null>(null)
 
@@ -137,7 +150,12 @@ export default function App() {
   const handleImportNewLead = (lead: NewLead) => {
     if (!caseInfo) return
     const now = new Date().toISOString().slice(0, 10)
+
     if (lead.kind === 'location') {
+      const similar = findSimilarLocations(lead.content)
+      if (similar.length > 0) {
+        showToast(`⚠️ 发现 ${similar.length} 条相似地点，请到案件核查页选择合并或保留`)
+      }
       setCaseInfo({
         ...caseInfo,
         locations: [...caseInfo.locations, {
@@ -146,10 +164,15 @@ export default function App() {
           confirmed: false,
           source: '采访中新线索',
           dateFound: '',
-          dateUncertain: true
+          dateUncertain: true,
+          fromInterview: true
         }]
       })
     } else if (lead.kind === 'time' || lead.kind === 'claim') {
+      const similar = findSimilarClaims(lead.content)
+      if (similar.length > 0) {
+        showToast(`⚠️ 发现 ${similar.length} 条相似说法，请到案件核查页选择合并或保留`)
+      }
       setCaseInfo({
         ...caseInfo,
         textEvidences: [...caseInfo.textEvidences, {
@@ -158,10 +181,15 @@ export default function App() {
           source: '采访中新线索',
           dateFound: lead.kind === 'time' ? now : '',
           dateUncertain: true,
-          quotedCount: 1
+          quotedCount: 1,
+          fromInterview: true
         }]
       })
     } else {
+      const similar = findSimilarSources(lead.content)
+      if (similar.length > 0) {
+        showToast(`⚠️ 发现 ${similar.length} 条相似素材，请到案件核查页选择合并或保留`)
+      }
       setCaseInfo({
         ...caseInfo,
         sources: [...caseInfo.sources, {
@@ -172,25 +200,89 @@ export default function App() {
           title: lead.content,
           author: '待补充',
           description: '由采访中新线索导入',
-          dateUncertain: true
+          dateUncertain: true,
+          fromInterview: true as unknown as undefined
         }]
       })
     }
   }
 
-  const handleExport = async () => {
+  const findSimilarLocations = (text: string) => {
+    if (!caseInfo) return []
+    return caseInfo.locations.filter(l => similarity(l.description, text) >= 0.4)
+  }
+
+  const findSimilarClaims = (text: string) => {
+    if (!caseInfo) return []
+    return caseInfo.textEvidences.filter(t => similarity(t.content, text) >= 0.4)
+  }
+
+  const findSimilarSources = (text: string) => {
+    if (!caseInfo) return []
+    return caseInfo.sources.filter(s => similarity(s.title || s.url, text) >= 0.4)
+  }
+
+  const mergeLeadToExisting = (leadId: string, targetType: 'location' | 'text' | 'source', targetId: string) => {
+    if (!caseInfo) return
+    const lead = caseInfo.textEvidences.find(t => t.id === leadId && t.fromInterview)
+      || caseInfo.locations.find(l => l.id === leadId && l.fromInterview)
+      || caseInfo.sources.find(s => s.id === leadId && (s as unknown as { fromInterview?: boolean }).fromInterview)
+    if (!lead) {
+      showToast('未找到待合并的新线索')
+      return
+    }
+
+    if (targetType === 'text') {
+      setCaseInfo({
+        ...caseInfo,
+        textEvidences: caseInfo.textEvidences.map(t => t.id === targetId
+          ? { ...t, content: `${t.content}\n[采访补充] ${(lead as TextEvidence).content}`, quotedCount: (t.quotedCount || 1) + 1 }
+          : t
+        ).filter(t => t.id !== leadId)
+      })
+    } else if (targetType === 'location') {
+      setCaseInfo({
+        ...caseInfo,
+        locations: caseInfo.locations.map(l => l.id === targetId
+          ? { ...l, description: `${l.description}；采访补充：${(lead as LocationInfo).description}` }
+          : l
+        ).filter(l => l.id !== leadId)
+      })
+    }
+    showToast('✅ 已合并到现有条目')
+  }
+
+  const keepLeadAsNew = (leadId: string) => {
+    showToast('已保留为新条目')
+  }
+
+  const [exportDialogOpen, setExportDialogOpen] = useState(false)
+
+  const handleExport = () => {
+    if (!caseInfo) {
+      showToast('请先录入案件信息')
+      return
+    }
+    setExportDialogOpen(true)
+  }
+
+  const doExport = async (format: 'pre-meeting' | 'pre-publication' | 'json') => {
     const exportData = {
       caseInfo,
       checklist,
       compareMaterials,
       interviewGuide,
-      exportedAt: new Date().toISOString()
+      assignedTasks,
+      exportedAt: new Date().toISOString(),
+      format
     }
 
     if (window.electronAPI?.exportReport) {
       const result = await window.electronAPI.exportReport(exportData)
       if (result.success && result.path) {
         showToast(`报告已导出：${result.path}`)
+      } else if (result.error) {
+        showToast(`导出失败：${result.error}`)
       }
     } else {
       const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: 'application/json' })
@@ -202,6 +294,7 @@ export default function App() {
       URL.revokeObjectURL(url)
       showToast('报告已下载到本地')
     }
+    setExportDialogOpen(false)
   }
 
   const handleResetAll = () => {
@@ -289,6 +382,9 @@ export default function App() {
                 setCaseInfo(createEmptyCase())
               }
             }}
+            timeline={caseInfo ? buildTimeline(caseInfo, compareMaterials, checklist) : []}
+            onMergeLead={mergeLeadToExisting}
+            onKeepLead={keepLeadAsNew}
           />
         )}
         {activeTab === 'compare' && (
@@ -318,9 +414,13 @@ export default function App() {
             checklist={checklist}
             compareMaterials={compareMaterials}
             interviewGuide={interviewGuide}
-            timeline={caseInfo ? buildTimeline(caseInfo) : []}
+            timeline={caseInfo ? buildTimeline(caseInfo, compareMaterials, checklist) : []}
+            assignedTasks={assignedTasks}
             onShowToast={showToast}
             onJumpToTab={(tab) => setActiveTab(tab)}
+            onAddTask={(task) => setAssignedTasks([...assignedTasks, task])}
+            onUpdateTask={(id, updates) => setAssignedTasks(assignedTasks.map(t => t.id === id ? { ...t, ...updates } : t))}
+            onDeleteTask={(id) => setAssignedTasks(assignedTasks.filter(t => t.id !== id))}
           />
         )}
       </main>
@@ -334,6 +434,43 @@ export default function App() {
           v1.0.0 · 内部使用
         </div>
       </footer>
+
+      {exportDialogOpen && (
+        <div className="modal-overlay" onClick={() => setExportDialogOpen(false)}>
+          <div className="modal-dialog" onClick={e => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3>📤 导出报告</h3>
+              <button className="btn-close" onClick={() => setExportDialogOpen(false)}>✕</button>
+            </div>
+            <div className="modal-body">
+              <p>请选择导出格式：</p>
+              <div className="export-options">
+                <button className="export-option" onClick={() => doExport('pre-meeting')}>
+                  <div className="export-icon">📞</div>
+                  <div className="export-info">
+                    <div className="export-title">会前简报</div>
+                    <div className="export-desc">突出待办事项、分工安排、未完成风险，用于编辑会前讨论</div>
+                  </div>
+                </button>
+                <button className="export-option" onClick={() => doExport('pre-publication')}>
+                  <div className="export-icon">📰</div>
+                  <div className="export-info">
+                    <div className="export-title">发稿前核查说明</div>
+                    <div className="export-desc">突出可写事实、不能写的内容、核查过程，用于发稿前终审</div>
+                  </div>
+                </button>
+                <button className="export-option" onClick={() => doExport('json')}>
+                  <div className="export-icon">📁</div>
+                  <div className="export-info">
+                    <div className="export-title">原始数据（JSON）</div>
+                    <div className="export-desc">包含所有录入数据，可备份或二次处理</div>
+                  </div>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {toast && (
         <div className="toast-container">

@@ -9,6 +9,8 @@ export interface SourceItem {
   isEarliest?: boolean
   confidence?: 'high' | 'medium' | 'low'
   dateUncertain?: boolean
+  materialId?: string
+  fromInterview?: boolean
 }
 
 export interface TextEvidence {
@@ -18,6 +20,7 @@ export interface TextEvidence {
   dateFound: string
   quotedCount?: number
   dateUncertain?: boolean
+  fromInterview?: boolean
 }
 
 export interface LocationInfo {
@@ -27,6 +30,7 @@ export interface LocationInfo {
   source: string
   dateFound?: string
   dateUncertain?: boolean
+  fromInterview?: boolean
 }
 
 export interface PartyInfo {
@@ -116,6 +120,7 @@ export interface AppState {
   checklist: Checklist | null
   compareMaterials: CompareMaterial[]
   interviewGuide: InterviewGuide | null
+  assignedTasks: AssignedTask[]
 }
 
 export type TimelineItemKind = 'source' | 'text' | 'location' | 'party'
@@ -132,9 +137,25 @@ export interface TimelineItem {
   refId: string
   sourceScore?: number
   sourceReasons?: string[]
+  reasonsWithImpact?: Array<{ label: string; impact: number; positive: boolean }>
 }
 
 export type CompareAnnotationType = 'editTraces' | 'alteredPhrases' | 'marketingRewrites'
+
+export type TaskTargetType = 'checklist' | 'interview' | 'sourceCandidate'
+
+export interface AssignedTask {
+  id: string
+  targetType: TaskTargetType
+  targetRefId: string
+  category?: string
+  title: string
+  assignee: string
+  deadline: string
+  completed: boolean
+  note?: string
+  createdAt: string
+}
 
 export interface PendingAnnotationImport {
   materialId: string
@@ -148,7 +169,7 @@ export interface PendingAnnotationImport {
 declare global {
   interface Window {
     electronAPI?: {
-      exportReport: (data: unknown) => Promise<{ success: boolean; path?: string }>
+      exportReport: (data: unknown) => Promise<{ success: boolean; path?: string; error?: string }>
     }
   }
 }

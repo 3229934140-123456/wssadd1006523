@@ -89,7 +89,7 @@ function normalizeText(s: string): string {
     .toLowerCase()
 }
 
-function similarity(a: string, b: string): number {
+export function similarity(a: string, b: string): number {
   const na = normalizeText(a)
   const nb = normalizeText(b)
   if (!na || !nb) return 0
@@ -224,90 +224,152 @@ function toConfirmQuestion(fact: string): string {
 
 const UNCERTAIN_SORT_KEY = '9999-99-99'
 
-export function buildTimeline(caseInfo: CaseInfo): TimelineItem[] {
+export function buildTimeline(caseInfo: CaseInfo, compareMaterials: CompareMaterial[] = [], checklist: Checklist | null = null): TimelineItem[] {
   const items: TimelineItem[] = []
 
-  const editTracesSet = new Set<string>()
-  const alteredPhrasesSet = new Set<string>()
-  const _compareMaterials: CompareMaterial[] = []
-  void _compareMaterials
   const quotedCountMap = new Map<string, number>()
   caseInfo.textEvidences.forEach(t => {
     if (t.quotedCount && t.quotedCount > 0) quotedCountMap.set(t.id, t.quotedCount)
   })
 
-  const confirmedLocations = new Set(caseInfo.locations.filter(l => l.confirmed).map(l => l.id))
+  const confirmedLocationIds = new Set(caseInfo.locations.filter(l => l.confirmed).map(l => l.id))
+
+  const allDates: Date[] = []
+  ;[...caseInfo.sources, ...caseInfo.textEvidences].forEach(item => {
+    if (item.dateFound && !item.dateUncertain) {
+      const d = new Date(item.dateFound)
+      if (!isNaN(d.getTime())) allDates.push(d)
+    }
+  })
+  const earliestDate = allDates.length > 0 ? new Date(Math.min(...allDates.map(d => d.getTime()))) : null
+
+  const findEditMarks = (src: SourceItem): { hasEdit: boolean; hasAltered: boolean; hasMarketing: boolean; matchedPlatform?: string; matchedAuthor?: string } => {
+    const norm = (s: string) => s.trim().toLowerCase()
+    const match = compareMaterials.find(m => {
+      const platMatch = m.platform && src.platform && norm(m.platform) === norm(src.platform)
+      const authorMatch = (m.author && src.author && norm(m.author).includes(norm(src.author))) || (src.materialId && m.id === src.materialId)
+      const titleMatch = m.title && src.title && similarity(m.title, src.title) >= 0.4
+      return (platMatch && authorMatch) || (src.materialId && m.id === src.materialId) || (platMatch && titleMatch)
+    })
+    if (match) {
+      return {
+        hasEdit: match.editTraces.length > 0,
+        hasAltered: match.alteredPhrases.length > 0,
+        hasMarketing: match.marketingRewrites.length > 0,
+        matchedPlatform: match.platform,
+        matchedAuthor: match.author
+      }
+    }
+    return { hasEdit: false, hasAltered: false, hasMarketing: false }
+  }
 
   const computeSourceScore = (
     kind: TimelineItemKind,
     dateUncertain: boolean,
-    refId: string,
-    extra?: { isEarliest?: boolean; confidence?: string; quotedCount?: number; hasEditTraces?: boolean; locConfirmed?: boolean }
-  ): { score: number; reasons: string[] } => {
+    dateFound: string | undefined,
+    extra: {
+      isEarliest?: boolean
+      confidence?: string
+      quotedCount?: number
+      hasEdit?: boolean
+      hasAltered?: boolean
+      hasMarketing?: boolean
+      locConfirmed?: boolean
+    }
+  ): { score: number; reasons: string[]; reasonsWithImpact: Array<{ label: string; impact: number; positive: boolean }> } => {
     let score = 0
     const reasons: string[] = []
+    const reasonsWithImpact: Array<{ label: string; impact: number; positive: boolean }> = []
 
-    if (!dateUncertain) {
-      score += 20
-      reasons.push('时间已确定（+20）')
+    const push = (label: string, impact: number, positive: boolean) => {
+      score += impact
+      reasons.push(`${label}（${positive ? '+' : ''}${impact}）`)
+      reasonsWithImpact.push({ label, impact, positive })
+    }
+
+    if (!dateUncertain && dateFound) {
+      let dateScore = 20
+      if (earliestDate) {
+        const thisDate = new Date(dateFound)
+        if (!isNaN(thisDate.getTime())) {
+          const daysDiff = Math.max(0, Math.round((thisDate.getTime() - earliestDate.getTime()) / (1000 * 60 * 60 * 24)))
+          const penalty = Math.min(15, daysDiff * 2)
+          dateScore = Math.max(5, 20 - penalty)
+          if (daysDiff > 0) {
+            push(`时间已确定，比最早素材晚 ${daysDiff} 天`, dateScore, true)
+          } else {
+            push('时间已确定，与最早素材日期一致', dateScore, true)
+          }
+        } else {
+          push('时间已确定', 20, true)
+        }
+      } else {
+        push('时间已确定', 20, true)
+      }
     } else {
-      reasons.push('时间不确定（+0）')
+      push('时间不确定', 0, false)
     }
 
     if (kind === 'source') {
-      if (extra?.isEarliest) {
-        score += 30
-        reasons.push('标记为疑似最早素材（+30）')
+      if (extra.isEarliest) {
+        push('标记为疑似最早素材', 30, true)
       }
-      if (extra?.confidence === 'high') {
-        score += 15
-        reasons.push('可信度高（+15）')
-      } else if (extra?.confidence === 'medium') {
-        score += 8
-        reasons.push('可信度中（+8）')
+
+      const conf = extra.confidence
+      if (conf === 'high') {
+        push('可信度高', 15, true)
+      } else if (conf === 'medium') {
+        push('可信度中', 8, true)
       }
-      if (extra?.hasEditTraces) {
-        score -= 20
-        reasons.push('素材存在剪辑痕迹（-20）')
+
+      if (extra.hasEdit) {
+        push('存在剪辑痕迹', -25, false)
+      } else {
+        push('未检测到剪辑', 10, true)
+      }
+
+      if (extra.hasAltered) {
+        push('存在二次加工语句', -15, false)
+      }
+      if (extra.hasMarketing) {
+        push('存在营销号改写痕迹', -12, false)
       }
     }
 
     if (kind === 'text') {
-      const qc = extra?.quotedCount || 0
+      const qc = extra.quotedCount || 0
       if (qc >= 5) {
-        score += 15
-        reasons.push(`被引用 ${qc} 次，高传播度（+15）`)
+        push(`被引用 ${qc} 次，传播度高`, 15, true)
       } else if (qc >= 2) {
-        score += 8
-        reasons.push(`被引用 ${qc} 次（+8）`)
+        push(`被引用 ${qc} 次`, 8, true)
       }
     }
 
     if (kind === 'location') {
-      if (extra?.locConfirmed) {
-        score += 25
-        reasons.push('地点已核实（+25）')
+      if (extra.locConfirmed) {
+        push('地点已核实', 25, true)
       } else {
-        score -= 5
-        reasons.push('地点待核实（-5）')
+        push('地点待核实', -5, false)
       }
     }
 
     if (kind === 'party') {
-      // party本身不太作为"源头候选"，但确认了联系能提高可信度
       reasons.push('当事人信息，通常不作为内容源头候选')
     }
 
-    return { score, reasons }
+    return { score, reasons, reasonsWithImpact }
   }
 
   caseInfo.sources.forEach(src => {
     const hasContent = src.url.trim() || src.title.trim() || src.description.trim()
     if (!hasContent) return
-    const { score, reasons } = computeSourceScore('source', !!src.dateUncertain || !src.dateFound, src.id, {
+    const marks = findEditMarks(src)
+    const { score, reasons, reasonsWithImpact } = computeSourceScore('source', !!src.dateUncertain || !src.dateFound, src.dateFound, {
       isEarliest: !!src.isEarliest,
       confidence: src.confidence,
-      hasEditTraces: editTracesSet.has(src.id)
+      hasEdit: marks.hasEdit,
+      hasAltered: marks.hasAltered,
+      hasMarketing: marks.hasMarketing
     })
     items.push({
       id: uuidv4(),
@@ -315,18 +377,19 @@ export function buildTimeline(caseInfo: CaseInfo): TimelineItem[] {
       sortKey: src.dateUncertain || !src.dateFound ? UNCERTAIN_SORT_KEY : src.dateFound,
       dateLabel: src.dateFound || '时间不详',
       dateUncertain: !!src.dateUncertain || !src.dateFound,
-      title: `【${src.platform}】${src.title || '（无标题素材）'}`,
+      title: `【${src.platform}】${src.title || '（无标题素材）'}${marks.matchedPlatform ? '（已关联比对）' : ''}`,
       detail: src.description || src.url || '（无描述）',
       meta: src.author ? `发布者：${src.author}` : '发布者：匿名',
       refId: src.id,
       sourceScore: score,
-      sourceReasons: reasons
+      sourceReasons: reasons,
+      reasonsWithImpact
     })
   })
 
   caseInfo.textEvidences.forEach(t => {
     if (!t.content.trim()) return
-    const { score, reasons } = computeSourceScore('text', !!t.dateUncertain || !t.dateFound, t.id, {
+    const { score, reasons, reasonsWithImpact } = computeSourceScore('text', !!t.dateUncertain || !t.dateFound, t.dateFound, {
       quotedCount: t.quotedCount || 0
     })
     items.push({
@@ -340,14 +403,15 @@ export function buildTimeline(caseInfo: CaseInfo): TimelineItem[] {
       meta: t.source ? `来源：${t.source}` : '来源：未标注',
       refId: t.id,
       sourceScore: score,
-      sourceReasons: reasons
+      sourceReasons: reasons,
+      reasonsWithImpact
     })
   })
 
   caseInfo.locations.forEach(loc => {
     if (!loc.description.trim()) return
     const uncertain = loc.dateUncertain || !loc.dateFound
-    const { score, reasons } = computeSourceScore('location', uncertain, loc.id, {
+    const { score, reasons, reasonsWithImpact } = computeSourceScore('location', uncertain, loc.dateFound, {
       locConfirmed: loc.confirmed
     })
     items.push({
@@ -361,14 +425,15 @@ export function buildTimeline(caseInfo: CaseInfo): TimelineItem[] {
       meta: `时间状态：${uncertain ? '未标注/不确定' : loc.dateFound} · ${loc.confirmed ? '✅ 地点已核实' : '⚠️ 地点待核实'}`,
       refId: loc.id,
       sourceScore: score,
-      sourceReasons: reasons
+      sourceReasons: reasons,
+      reasonsWithImpact
     })
   })
 
   caseInfo.parties.forEach(p => {
     if (!p.name.trim()) return
     const uncertain = p.dateUncertain || !p.dateFound
-    const { score, reasons } = computeSourceScore('party', uncertain, p.id)
+    const { score, reasons, reasonsWithImpact } = computeSourceScore('party', uncertain, p.dateFound, {})
     items.push({
       id: uuidv4(),
       kind: 'party',
@@ -380,7 +445,8 @@ export function buildTimeline(caseInfo: CaseInfo): TimelineItem[] {
       meta: `时间状态：${uncertain ? '未标注/不确定' : p.dateFound} · ${p.contacted ? '📞 已联系' : '📞 待联系'}`,
       refId: p.id,
       sourceScore: score,
-      sourceReasons: reasons
+      sourceReasons: reasons,
+      reasonsWithImpact
     })
   })
 

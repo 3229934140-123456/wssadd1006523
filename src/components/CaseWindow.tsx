@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useMemo } from 'react'
 import type {
   CaseInfo,
   Checklist,
@@ -6,7 +6,8 @@ import type {
   TextEvidence,
   LocationInfo,
   PartyInfo,
-  ChecklistItem
+  ChecklistItem,
+  TimelineItem
 } from '../types'
 import {
   createEmptyCase,
@@ -14,10 +15,9 @@ import {
   createEmptyTextEvidence,
   createEmptyLocation,
   createEmptyParty,
-  buildTimeline
+  similarity
 } from '../utils/generator'
 import { v4 as uuidv4 } from 'uuid'
-import type { TimelineItem } from '../types'
 
 interface Props {
   caseInfo: CaseInfo | null
@@ -27,6 +27,9 @@ interface Props {
   onGenerate: () => void
   onShowToast: (msg: string) => void
   onCreateCase: () => void
+  timeline: TimelineItem[]
+  onMergeLead: (leadId: string, targetType: 'location' | 'text' | 'source', targetId: string) => void
+  onKeepLead: (leadId: string) => void
 }
 
 type SectionKey = 'sources' | 'texts' | 'locations' | 'parties'
@@ -38,7 +41,10 @@ export default function CaseWindow({
   onChecklistChange,
   onGenerate,
   onShowToast,
-  onCreateCase
+  onCreateCase,
+  timeline,
+  onMergeLead,
+  onKeepLead
 }: Props) {
   const [activeSection, setActiveSection] = useState<SectionKey>('sources')
   const [checklistTab, setChecklistTab] = useState<keyof Checklist>('earliestSources')
@@ -385,6 +391,16 @@ export default function CaseWindow({
                         onChange={e => updateItem<TextEvidence>('textEvidences', t.id, { content: e.target.value })}
                         className="textarea-text"
                       />
+                      {t.fromInterview && (
+                        <InterviewLeadBanner
+                          leadId={t.id}
+                          leadContent={t.content}
+                          targetType="text"
+                          existingItems={caseInfo!.textEvidences.filter(tt => tt.id !== t.id && tt.content.trim())}
+                          onMerge={onMergeLead}
+                          onKeep={onKeepLead}
+                        />
+                      )}
                       <div className="count-row">
                         <span>被引用次数:</span>
                         <input
@@ -438,6 +454,16 @@ export default function CaseWindow({
                         value={loc.description}
                         onChange={e => updateItem<LocationInfo>('locations', loc.id, { description: e.target.value })}
                       />
+                      {loc.fromInterview && (
+                        <InterviewLeadBanner
+                          leadId={loc.id}
+                          leadContent={loc.description}
+                          targetType="location"
+                          existingItems={caseInfo!.locations.filter(l => l.id !== loc.id && l.description.trim())}
+                          onMerge={onMergeLead}
+                          onKeep={onKeepLead}
+                        />
+                      )}
                       <input
                         type="text"
                         placeholder="此地点信息来源（如：某视频字幕、某微博描述）"
@@ -555,14 +581,14 @@ export default function CaseWindow({
               text="请先录入案件素材"
               hint="在上方录入视频链接、截图文字、地点、当事人后，这里将自动生成时间线"
             />
-          ) : buildTimeline(caseInfo).length === 0 ? (
+          ) : timeline.length === 0 ? (
             <EmptyState
               icon="📭"
               text="当前案件暂无有效素材"
               hint="请确保至少录入一条有内容的视频、文字、地点或当事人"
             />
           ) : (
-            <TimelineView items={buildTimeline(caseInfo)} />
+            <TimelineView items={timeline} />
           )}
         </div>
       </div>
@@ -741,6 +767,98 @@ function TimelineView({ items }: { items: TimelineItem[] }) {
               )
             })}
           </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function InterviewLeadBanner({
+  leadId,
+  leadContent,
+  targetType,
+  existingItems,
+  onMerge,
+  onKeep
+}: {
+  leadId: string
+  leadContent: string
+  targetType: 'location' | 'text' | 'source'
+  existingItems: Array<{ id: string; description?: string; content?: string; title?: string; url?: string }>
+  onMerge: (leadId: string, targetType: 'location' | 'text' | 'source', targetId: string) => void
+  onKeep: (leadId: string) => void
+}) {
+  const [expanded, setExpanded] = useState(true)
+  const similarItems = useMemo(() => {
+    return existingItems
+      .map(item => {
+        const text = item.description || item.content || item.title || item.url || ''
+        return { item, sim: similarity(text, leadContent) }
+      })
+      .filter(s => s.sim >= 0.4)
+      .sort((a, b) => b.sim - a.sim)
+  }, [existingItems, leadContent])
+
+  if (!expanded) {
+    return (
+      <div className="interview-banner collapsed" onClick={() => setExpanded(true)}>
+        <span className="interview-tag">🎤 采访新线索</span>
+        <span className="interview-collapsed-hint">点击展开查看合并建议</span>
+      </div>
+    )
+  }
+
+  return (
+    <div className="interview-banner">
+      <div className="interview-banner-header">
+        <span className="interview-tag">🎤 采访新线索</span>
+        {similarItems.length > 0 && (
+          <span className="interview-hint">
+            发现 {similarItems.length} 条相似条目，建议合并
+          </span>
+        )}
+        <button
+          className="btn-mini"
+          onClick={(e) => {
+            e.stopPropagation()
+            setExpanded(false)
+          }}
+        >
+          收起
+        </button>
+      </div>
+      {similarItems.length > 0 && (
+        <div className="interview-similar-list">
+          <div className="interview-similar-title">相似条目（相似度从高到低）：</div>
+          {similarItems.map(({ item, sim }) => (
+            <div key={item.id} className="interview-similar-item">
+              <div className="interview-similar-text">
+                {item.description || item.content || item.title || item.url}
+              </div>
+              <div className="interview-similar-actions">
+                <span className="similarity-score">{Math.round(sim * 100)}%</span>
+                <button
+                  className="btn btn-primary btn-sm"
+                  onClick={() => onMerge(leadId, targetType, item.id)}
+                >
+                  合并到此条
+                </button>
+              </div>
+            </div>
+          ))}
+          <div className="interview-banner-actions">
+            <button className="btn btn-secondary btn-sm" onClick={() => onKeep(leadId)}>
+              保留为新条目
+            </button>
+          </div>
+        </div>
+      )}
+      {similarItems.length === 0 && (
+        <div className="interview-no-similar">
+          未发现相似条目，自动保留为新条目
+          <button className="btn btn-secondary btn-sm" onClick={() => onKeep(leadId)}>
+            确认
+          </button>
         </div>
       )}
     </div>
