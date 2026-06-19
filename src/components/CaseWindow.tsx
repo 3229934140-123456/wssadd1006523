@@ -444,6 +444,24 @@ export default function CaseWindow({
                         value={loc.source}
                         onChange={e => updateItem<LocationInfo>('locations', loc.id, { source: e.target.value })}
                       />
+                      <div className="inline-inputs">
+                        <input
+                          type="date"
+                          className="input-sm"
+                          disabled={!!loc.dateUncertain}
+                          style={{ opacity: loc.dateUncertain ? 0.4 : 1 }}
+                          value={loc.dateFound || ''}
+                          onChange={e => updateItem<LocationInfo>('locations', loc.id, { dateFound: e.target.value })}
+                        />
+                        <label className="checkbox-inline">
+                          <input
+                            type="checkbox"
+                            checked={!!loc.dateUncertain}
+                            onChange={e => updateItem<LocationInfo>('locations', loc.id, { dateUncertain: e.target.checked })}
+                          />
+                          <span>时间不确定</span>
+                        </label>
+                      </div>
                     </div>
                   ))
                 )}
@@ -500,6 +518,24 @@ export default function CaseWindow({
                         value={p.source}
                         onChange={e => updateItem<PartyInfo>('parties', p.id, { source: e.target.value })}
                       />
+                      <div className="inline-inputs">
+                        <input
+                          type="date"
+                          className="input-sm"
+                          disabled={!!p.dateUncertain}
+                          style={{ opacity: p.dateUncertain ? 0.4 : 1 }}
+                          value={p.dateFound || ''}
+                          onChange={e => updateItem<PartyInfo>('parties', p.id, { dateFound: e.target.value })}
+                        />
+                        <label className="checkbox-inline">
+                          <input
+                            type="checkbox"
+                            checked={!!p.dateUncertain}
+                            onChange={e => updateItem<PartyInfo>('parties', p.id, { dateUncertain: e.target.checked })}
+                          />
+                          <span>时间不确定</span>
+                        </label>
+                      </div>
                     </div>
                   ))
                 )}

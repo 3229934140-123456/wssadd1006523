@@ -25,6 +25,8 @@ export interface LocationInfo {
   description: string
   confirmed: boolean
   source: string
+  dateFound?: string
+  dateUncertain?: boolean
 }
 
 export interface PartyInfo {
@@ -33,6 +35,8 @@ export interface PartyInfo {
   role: string
   source: string
   contacted: boolean
+  dateFound?: string
+  dateUncertain?: boolean
 }
 
 export interface CaseInfo {
@@ -84,7 +88,12 @@ export interface InterviewQuestion {
   category: 'confirmed' | 'pending' | 'misleading'
   whoToAsk: string
   note?: string
+  checklistItemId?: string
+  checklistCategory?: keyof Checklist
+  askedAndClear?: boolean
 }
+
+export type TabKey = 'case' | 'compare' | 'interview' | 'review'
 
 export interface InterviewGuide {
   confirmed: InterviewQuestion[]

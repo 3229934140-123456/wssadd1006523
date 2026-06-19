@@ -4,7 +4,8 @@ import type {
   Checklist,
   CompareMaterial,
   InterviewGuide,
-  CompareAnnotationType
+  CompareAnnotationType,
+  TabKey
 } from './types'
 import { useLocalStorage } from './hooks/useStorage'
 import {
@@ -13,19 +14,20 @@ import {
   generateInterviewGuide,
   createEmptyCompareMaterial,
   buildChecklistItemFromAnnotation,
-  buildInterviewQuestionFromAnnotation
+  buildInterviewQuestionFromAnnotation,
+  buildTimeline
 } from './utils/generator'
 import CaseWindow from './components/CaseWindow'
 import CompareWindow from './components/CompareWindow'
 import InterviewWindow from './components/InterviewWindow'
+import ReviewWindow from './components/ReviewWindow'
 import './App.css'
-
-type TabKey = 'case' | 'compare' | 'interview'
 
 const TABS: { key: TabKey; label: string; icon: string; desc: string }[] = [
   { key: 'case', label: '案件核查', icon: '🔍', desc: '录入信息 · 生成核查清单' },
   { key: 'compare', label: '素材比对', icon: '⚖️', desc: '多平台并排 · 标注加工痕迹' },
-  { key: 'interview', label: '采访提纲', icon: '📋', desc: '分类问题 · 结构化准备' }
+  { key: 'interview', label: '采访提纲', icon: '📋', desc: '分类问题 · 结构化准备' },
+  { key: 'review', label: '案件复盘', icon: '📊', desc: '全局进度 · 未完成风险优先' }
 ]
 
 export default function App() {
@@ -115,6 +117,20 @@ export default function App() {
         [q.category]: [...interviewGuide[q.category], q]
       })
     }
+  }
+
+  const handleMarkChecklistItemDone = (
+    category: keyof Checklist,
+    itemId: string,
+    done: boolean
+  ) => {
+    if (!checklist) return
+    setChecklist({
+      ...checklist,
+      [category]: checklist[category].map(item =>
+        item.id === itemId ? { ...item, checked: done } : item
+      )
+    })
   }
 
   const handleExport = async () => {
@@ -247,6 +263,18 @@ export default function App() {
             onGuideChange={setInterviewGuide}
             onGenerate={handleGenerateInterview}
             onShowToast={showToast}
+            onMarkChecklistItemDone={handleMarkChecklistItemDone}
+          />
+        )}
+        {activeTab === 'review' && (
+          <ReviewWindow
+            caseInfo={caseInfo}
+            checklist={checklist}
+            compareMaterials={compareMaterials}
+            interviewGuide={interviewGuide}
+            timeline={caseInfo ? buildTimeline(caseInfo) : []}
+            onShowToast={showToast}
+            onJumpToTab={(tab) => setActiveTab(tab)}
           />
         )}
       </main>

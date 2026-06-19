@@ -9,6 +9,7 @@ interface Props {
   onGuideChange: (g: InterviewGuide | null) => void
   onGenerate: () => void
   onShowToast: (msg: string) => void
+  onMarkChecklistItemDone: (category: keyof Checklist, itemId: string, done: boolean) => void
 }
 
 type CategoryKey = 'confirmed' | 'pending' | 'misleading'
@@ -46,11 +47,35 @@ export default function InterviewWindow({
   interviewGuide,
   onGuideChange,
   onGenerate,
-  onShowToast
+  onShowToast,
+  onMarkChecklistItemDone
 }: Props) {
   const [activeCategory, setActiveCategory] = useState<CategoryKey>('pending')
   const [newQuestion, setNewQuestion] = useState('')
   const [newWhoToAsk, setNewWhoToAsk] = useState('')
+  const [expandedRefs, setExpandedRefs] = useState<Set<string>>(new Set())
+
+  const toggleRef = (qid: string) => {
+    setExpandedRefs(prev => {
+      const n = new Set(prev)
+      if (n.has(qid)) n.delete(qid); else n.add(qid)
+      return n
+    })
+  }
+
+  const findLinkedChecklistItem = (q: InterviewQuestion) => {
+    if (!q.checklistItemId || !q.checklistCategory || !checklist) return null
+    return checklist[q.checklistCategory].find(i => i.id === q.checklistItemId) || null
+  }
+
+  const toggleAskedAndSync = (q: InterviewQuestion) => {
+    const nextClear = !q.askedAndClear
+    updateQuestion(q.id, { askedAndClear: nextClear })
+    if (q.checklistItemId && q.checklistCategory) {
+      onMarkChecklistItemDone(q.checklistCategory, q.checklistItemId, nextClear)
+    }
+    onShowToast(nextClear ? '✅ 已标记问清楚，核查清单已同步完成' : '↩️ 已取消标记')
+  }
 
   const ensureGuide = (): InterviewGuide => {
     if (!interviewGuide) {
@@ -267,64 +292,114 @@ export default function InterviewWindow({
                 <div className="empty-questions">
                   <div className="empty-icon">📭</div>
                   <p>此分类下暂无问题</p>
-                  <p className="hint">使用下方输入框添加自定义问题</p>
+                  {activeCategory === 'confirmed' ? (
+                    <p className="hint empty-confirmed-hint">
+                      暂无已确认可复核的信息。请先在【案件核查】页勾选地点/当事人，
+                      或在【核查清单】里完成至少 1 项，再"重新生成"采访提纲。
+                    </p>
+                  ) : (
+                    <p className="hint">使用下方输入框添加自定义问题，或先生成核查清单再生成采访提纲</p>
+                  )}
                 </div>
               ) : (
-                interviewGuide[activeCategory].map((q, i) => (
-                  <div key={q.id} className="question-card">
-                    <div className="question-index">Q{i + 1}</div>
-                    <div className="question-body">
-                      <textarea
-                        rows={2}
-                        value={q.content}
-                        onChange={e => updateQuestion(q.id, { content: e.target.value })}
-                        className="question-content"
-                      />
-                      <div className="question-meta">
-                        <div className="meta-item">
-                          <span className="meta-label">🎤 采访对象：</span>
-                          <input
-                            type="text"
-                            value={q.whoToAsk}
-                            onChange={e => updateQuestion(q.id, { whoToAsk: e.target.value })}
-                          />
-                        </div>
-                        <div className="meta-item">
-                          <span className="meta-label">📝 备注：</span>
-                          <input
-                            type="text"
-                            placeholder="提问技巧、注意事项..."
-                            value={q.note || ''}
-                            onChange={e => updateQuestion(q.id, { note: e.target.value })}
-                          />
-                        </div>
+                interviewGuide[activeCategory].map((q, i) => {
+                  const linked = findLinkedChecklistItem(q)
+                  const isExpanded = expandedRefs.has(q.id)
+                  return (
+                    <div
+                      key={q.id}
+                      className={`question-card ${q.askedAndClear ? 'asked-cleared' : ''}`}
+                    >
+                      <div className="question-index">
+                        {q.askedAndClear ? '✅' : `Q${i + 1}`}
                       </div>
-                      <div className="question-actions">
-                        <div className="move-group">
-                          <span className="move-label">移动到：</span>
-                          {(['confirmed', 'pending', 'misleading'] as CategoryKey[])
-                            .filter(k => k !== activeCategory)
-                            .map(k => (
-                              <button
-                                key={k}
-                                className="btn-move"
-                                onClick={() => moveQuestion(q.id, activeCategory, k)}
-                                title={`移动到${CATEGORY_META[k].label}`}
-                              >
-                                {CATEGORY_META[k].icon} {CATEGORY_META[k].label}
-                              </button>
-                            ))}
+                      <div className="question-body">
+                        <textarea
+                          rows={2}
+                          value={q.content}
+                          onChange={e => updateQuestion(q.id, { content: e.target.value })}
+                          className="question-content"
+                        />
+                        <div className="question-meta">
+                          <div className="meta-item">
+                            <span className="meta-label">🎤 采访对象：</span>
+                            <input
+                              type="text"
+                              value={q.whoToAsk}
+                              onChange={e => updateQuestion(q.id, { whoToAsk: e.target.value })}
+                            />
+                          </div>
+                          <div className="meta-item">
+                            <span className="meta-label">📝 备注：</span>
+                            <input
+                              type="text"
+                              placeholder="提问技巧、注意事项..."
+                              value={q.note || ''}
+                              onChange={e => updateQuestion(q.id, { note: e.target.value })}
+                            />
+                          </div>
                         </div>
-                        <button
-                          className="btn-delete-q"
-                          onClick={() => removeQuestion(activeCategory, q.id)}
-                        >
-                          🗑️ 删除
-                        </button>
+
+                        {linked && (
+                          <div className="linked-checklist">
+                            <button
+                              type="button"
+                              className="linked-toggle"
+                              onClick={() => toggleRef(q.id)}
+                            >
+                              {isExpanded ? '▼' : '▶'} 🔗 对应核查清单项（点击{isExpanded ? '收起' : '展开'}）
+                            </button>
+                            {isExpanded && (
+                              <div className={`linked-body priority-${linked.priority}`}>
+                                <div className="linked-status">
+                                  状态：{linked.checked ? '✅ 已完成' : '⬜ 未完成'}
+                                  <span className={`linked-pri pri-${linked.priority}`}>
+                                    {linked.priority === 'urgent' ? '【紧急】' : linked.priority === 'important' ? '【重要】' : ''}
+                                  </span>
+                                </div>
+                                <div className="linked-content">{linked.content}</div>
+                                {linked.note && <div className="linked-note">清单备注：{linked.note}</div>}
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        <div className="question-actions">
+                          {activeCategory !== 'confirmed' && (
+                            <button
+                              type="button"
+                              className={`btn-asked-clear ${q.askedAndClear ? 'active' : ''}`}
+                              onClick={() => toggleAskedAndSync(q)}
+                            >
+                              {q.askedAndClear ? '✅ 已问清楚（点此取消）' : '✅ 标记已问清楚（同步核查清单）'}
+                            </button>
+                          )}
+                          <div className="move-group">
+                            <span className="move-label">移动到：</span>
+                            {(['confirmed', 'pending', 'misleading'] as CategoryKey[])
+                              .filter(k => k !== activeCategory)
+                              .map(k => (
+                                <button
+                                  key={k}
+                                  className="btn-move"
+                                  onClick={() => moveQuestion(q.id, activeCategory, k)}
+                                  title={`移动到${CATEGORY_META[k].label}`}
+                                >
+                                  {CATEGORY_META[k].icon} {CATEGORY_META[k].label}
+                                </button>
+                              ))}
+                          </div>
+                          <button
+                            className="btn-delete-q"
+                            onClick={() => removeQuestion(activeCategory, q.id)}
+                          >
+                            🗑️ 删除
+                          </button>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                ))
+                  )
+                })
               )}
             </div>
 

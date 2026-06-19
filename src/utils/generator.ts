@@ -60,7 +60,9 @@ export function createEmptyLocation(): LocationInfo {
     id: uuidv4(),
     description: '',
     confirmed: false,
-    source: ''
+    source: '',
+    dateFound: new Date().toISOString().slice(0, 10),
+    dateUncertain: false
   }
 }
 
@@ -70,7 +72,9 @@ export function createEmptyParty(): PartyInfo {
     name: '',
     role: '',
     source: '',
-    contacted: false
+    contacted: false,
+    dateFound: new Date().toISOString().slice(0, 10),
+    dateUncertain: false
   }
 }
 
@@ -193,6 +197,28 @@ function toQuestion(statement: string, category: 'pending' | 'misleading' = 'pen
   return `请核实并说明：${s}？`
 }
 
+// 将已确认陈述转化为采访中的复核问句
+function toConfirmQuestion(fact: string): string {
+  const s = fact.trim().replace(/[。！？.!?]+$/, '')
+  if (!s) return ''
+  if (s.startsWith('已核实：') || s.startsWith('已确认：')) {
+    return `根据编辑部目前掌握的信息：${s.replace(/^已[核确]认：/, '')}。是否与贵方掌握的情况一致？如有出入，正确信息是什么？`
+  }
+  if (s.startsWith('【背景·已核实】')) {
+    return `根据编辑部目前掌握的信息：${s.replace(/^【背景·已核实】/, '').split('——')[0].trim()}。请确认这一点是否与贵方掌握信息一致？`
+  }
+  if (s.includes('已联系')) {
+    return `${s}。请问这与贵方掌握的情况是否一致？`
+  }
+  if (s.startsWith('事件地点') || s.includes('事件地点')) {
+    return `我们目前了解到事件发生在：${s.replace(/^事件地点：/, '').replace(/（已核实）$/, '')}。请确认这一地点是否准确？`
+  }
+  if (s.startsWith('已确认最早公开素材')) {
+    return `根据我们溯源，最早公开素材为：${s.replace(/^已确认最早公开素材：/, '')}。贵方是否了解更早的信息来源？`
+  }
+  return `根据编辑部目前核查：${s}。请贵方确认该信息是否准确？如有差异，请说明实际情况。`
+}
+
 // ========== 工具函数：生成时间线 ==========
 
 const UNCERTAIN_SORT_KEY = '9999-99-99'
@@ -233,30 +259,32 @@ export function buildTimeline(caseInfo: CaseInfo): TimelineItem[] {
 
   caseInfo.locations.forEach(loc => {
     if (!loc.description.trim()) return
+    const uncertain = loc.dateUncertain || !loc.dateFound
     items.push({
       id: uuidv4(),
       kind: 'location',
-      sortKey: UNCERTAIN_SORT_KEY,
-      dateLabel: loc.confirmed ? '地点已确认' : '地点待确认',
-      dateUncertain: !loc.confirmed,
-      title: `📍 ${loc.description}`,
+      sortKey: uncertain ? UNCERTAIN_SORT_KEY : loc.dateFound!,
+      dateLabel: uncertain ? (loc.confirmed ? '地点已确认' : '地点待确认') : loc.dateFound!,
+      dateUncertain: uncertain,
+      title: `📍 ${loc.description}${loc.confirmed ? '（已核实）' : ''}`,
       detail: loc.source || '（无来源标注）',
-      meta: loc.confirmed ? '✅ 已核实' : '⚠️ 待核实',
+      meta: `时间状态：${uncertain ? '未标注/不确定' : loc.dateFound} · ${loc.confirmed ? '✅ 地点已核实' : '⚠️ 地点待核实'}`,
       refId: loc.id
     })
   })
 
   caseInfo.parties.forEach(p => {
     if (!p.name.trim()) return
+    const uncertain = p.dateUncertain || !p.dateFound
     items.push({
       id: uuidv4(),
       kind: 'party',
-      sortKey: UNCERTAIN_SORT_KEY,
-      dateLabel: p.contacted ? '已联系' : '待联系',
-      dateUncertain: !p.contacted,
+      sortKey: uncertain ? UNCERTAIN_SORT_KEY : p.dateFound!,
+      dateLabel: uncertain ? (p.contacted ? '已联系' : '待联系') : p.dateFound!,
+      dateUncertain: uncertain,
       title: `👤 ${p.name}${p.role ? `（${p.role}）` : ''}`,
       detail: p.source || '（无来源标注）',
-      meta: p.contacted ? '📞 已联系' : '📞 待联系',
+      meta: `时间状态：${uncertain ? '未标注/不确定' : p.dateFound} · ${p.contacted ? '📞 已联系' : '📞 待联系'}`,
       refId: p.id
     })
   })
@@ -535,7 +563,7 @@ export function generateInterviewGuide(caseInfo: CaseInfo, checklist: Checklist 
   const pending: InterviewQuestion[] = []
   const misleading: InterviewQuestion[] = []
 
-  // ---------- 事实已确认：只收录勾选或明确标记确认的信息 ----------
+  // ---------- 事实已确认：全部转化为"向对方复核"的问句，不再混背景话术 ----------
   const confirmedTexts: string[] = []
 
   caseInfo.locations.forEach(loc => {
@@ -569,26 +597,21 @@ export function generateInterviewGuide(caseInfo: CaseInfo, checklist: Checklist 
   }
 
   confirmedTexts.forEach(text => {
+    const q = toConfirmQuestion(text)
+    if (!q) return
     confirmed.push({
       id: uuidv4(),
-      content: `【背景·已核实】${text}——以此为基础向对方确认已知信息，引出后续提问。`,
+      content: q,
       category: 'confirmed',
-      whoToAsk: '编辑内部共识',
-      note: '此条为已确认信息，不作为提问抛出，仅作为采访背景依据。'
+      whoToAsk: '受访部门 / 当事人（确认已知事实）',
+      note: '此条为向对方确认已核实信息，如对方未提及矛盾则无需展开。'
     })
   })
 
-  if (confirmed.length === 0) {
-    confirmed.push({
-      id: uuidv4(),
-      content: '【背景·通用】本次采访前，请先明确已有官方通报、已核实地点/时间/人物等信息，避免提出已公开的重复问题。',
-      category: 'confirmed',
-      whoToAsk: '编辑内部共识',
-      note: '请在核查清单中完成至少 3 项后，再正式采访。'
-    })
-  }
+  // —— 空 confirmed 不填充任何未核实的背景话术，保持空列表让编辑知道先完成核查 ——
+  // （兜底话术全部移到 pending 中）
 
-  // ---------- 疑点待核实：对应核查清单中未完成的项目 ----------
+  // ---------- 疑点待核实：严格对应核查清单未完成项，带上 checklistItemId 用于双向同步 ----------
   if (checklist) {
     checklist.unconfirmed.filter(i => !i.checked).forEach(item => {
       pending.push({
@@ -596,7 +619,9 @@ export function generateInterviewGuide(caseInfo: CaseInfo, checklist: Checklist 
         content: toQuestion(item.content, 'pending'),
         category: 'pending',
         whoToAsk: item.priority === 'urgent' ? '公安机关宣传部门 / 属地政府宣传部' : '社区工作人员 / 现场目击者 / 当事人',
-        note: item.note
+        note: item.note,
+        checklistItemId: item.id,
+        checklistCategory: 'unconfirmed'
       })
     })
 
@@ -606,7 +631,9 @@ export function generateInterviewGuide(caseInfo: CaseInfo, checklist: Checklist 
         content: toQuestion(item.content, 'pending'),
         category: 'pending',
         whoToAsk: '素材首发平台运营方 / 素材作者 / 网信部门',
-        note: item.note
+        note: item.note,
+        checklistItemId: item.id,
+        checklistCategory: 'earliestSources'
       })
     })
 
@@ -616,7 +643,9 @@ export function generateInterviewGuide(caseInfo: CaseInfo, checklist: Checklist 
         content: toQuestion(item.content, 'pending'),
         category: 'pending',
         whoToAsk: '当事人 / 目击者 / 最初发布该说法的来源',
-        note: item.note
+        note: item.note,
+        checklistItemId: item.id,
+        checklistCategory: 'repeatedClaims'
       })
     })
 
@@ -631,12 +660,14 @@ export function generateInterviewGuide(caseInfo: CaseInfo, checklist: Checklist 
                   item.content.includes('应急') || item.content.includes('119') ? '应急管理/消防部门' :
                   item.content.includes('平台') ? '相关平台运营方' :
                   '社区工作人员 / 现场目击者',
-        note: item.note
+        note: item.note,
+        checklistItemId: item.id,
+        checklistCategory: 'sourcesToContact'
       })
     })
   }
 
-  // 基础必问兜底问题（避免清单为空时无问题可用）
+  // 基础必问兜底问题（避免清单为空时无问题可用）——注意这些兜底问题没有对应 checklistItemId
   const basePending: Array<{ q: string; who: string; note?: string }> = [
     { q: '请按时间顺序介绍本次事件从发生到被公众关注的完整经过？', who: '权威部门 / 现场目击者' },
     { q: '本次事件的直接起因是什么？是否存在尚未披露的背景或矛盾？', who: '当事人 / 权威部门' },
@@ -658,7 +689,7 @@ export function generateInterviewGuide(caseInfo: CaseInfo, checklist: Checklist 
     }
   })
 
-  // ---------- 容易引发误读：与核查清单未完成 + 通用敏感点对应 ----------
+  // ---------- 容易引发误读：与核查清单未完成 + 通用敏感点对应，带上 checklistItemId ----------
   if (checklist) {
     checklist.repeatedClaims.filter(i => !i.checked).forEach(item => {
       const text = item.content
@@ -668,7 +699,9 @@ export function generateInterviewGuide(caseInfo: CaseInfo, checklist: Checklist 
           content: toQuestion(text, 'misleading'),
           category: 'misleading',
           whoToAsk: '权威部门 / 原始说法来源',
-          note: '此说法在网络上被广泛传播，采访答复必须完整录音/留痕，避免断章取义。'
+          note: '此说法在网络上被广泛传播，采访答复必须完整录音/留痕，避免断章取义。',
+          checklistItemId: item.id,
+          checklistCategory: 'repeatedClaims'
         })
       }
     })
