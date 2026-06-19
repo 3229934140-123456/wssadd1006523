@@ -1,11 +1,19 @@
 import { useState, useCallback } from 'react'
-import type { CaseInfo, Checklist, CompareMaterial, InterviewGuide } from './types'
+import type {
+  CaseInfo,
+  Checklist,
+  CompareMaterial,
+  InterviewGuide,
+  CompareAnnotationType
+} from './types'
 import { useLocalStorage } from './hooks/useStorage'
 import {
   createEmptyCase,
   generateChecklist,
   generateInterviewGuide,
-  createEmptyCompareMaterial
+  createEmptyCompareMaterial,
+  buildChecklistItemFromAnnotation,
+  buildInterviewQuestionFromAnnotation
 } from './utils/generator'
 import CaseWindow from './components/CaseWindow'
 import CompareWindow from './components/CompareWindow'
@@ -62,6 +70,51 @@ export default function App() {
     const guide = generateInterviewGuide(caseInfo, checklist)
     setInterviewGuide(guide)
     showToast('采访提纲已生成！')
+  }
+
+  const handleAddAnnotationToChecklist = (
+    platform: string,
+    author: string,
+    type: CompareAnnotationType,
+    text: string
+  ) => {
+    const item = buildChecklistItemFromAnnotation(platform, author, type, text)
+    const category: keyof Checklist =
+      type === 'editTraces' ? 'unconfirmed' : type === 'alteredPhrases' ? 'repeatedClaims' : 'repeatedClaims'
+    if (!checklist) {
+      setChecklist({
+        earliestSources: [],
+        repeatedClaims: category === 'repeatedClaims' ? [item] : [],
+        unconfirmed: category === 'unconfirmed' ? [item] : [],
+        sourcesToContact: []
+      })
+    } else {
+      setChecklist({
+        ...checklist,
+        [category]: [...checklist[category], item]
+      })
+    }
+  }
+
+  const handleAddAnnotationToInterview = (
+    platform: string,
+    author: string,
+    type: CompareAnnotationType,
+    text: string
+  ) => {
+    const q = buildInterviewQuestionFromAnnotation(platform, author, type, text)
+    if (!interviewGuide) {
+      setInterviewGuide({
+        confirmed: [],
+        pending: q.category === 'pending' ? [q] : [],
+        misleading: q.category === 'misleading' ? [q] : []
+      })
+    } else {
+      setInterviewGuide({
+        ...interviewGuide,
+        [q.category]: [...interviewGuide[q.category], q]
+      })
+    }
   }
 
   const handleExport = async () => {
@@ -182,6 +235,8 @@ export default function App() {
             materials={compareMaterials}
             onMaterialsChange={setCompareMaterials}
             onShowToast={showToast}
+            onAddToChecklist={handleAddAnnotationToChecklist}
+            onAddToInterview={handleAddAnnotationToInterview}
           />
         )}
         {activeTab === 'interview' && (

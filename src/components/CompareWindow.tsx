@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { CompareMaterial } from '../types'
+import type { CompareMaterial, CompareAnnotationType } from '../types'
 import { createEmptyCompareMaterial, analyzeDifferences } from '../utils/generator'
 import { v4 as uuidv4 } from 'uuid'
 
@@ -7,6 +7,8 @@ interface Props {
   materials: CompareMaterial[]
   onMaterialsChange: (m: CompareMaterial[]) => void
   onShowToast: (msg: string) => void
+  onAddToChecklist: (platform: string, author: string, type: CompareAnnotationType, text: string) => void
+  onAddToInterview: (platform: string, author: string, type: CompareAnnotationType, text: string) => void
 }
 
 type AnnotationType = 'editTraces' | 'alteredPhrases' | 'marketingRewrites'
@@ -40,7 +42,13 @@ const ANNOTATION_META: Record<
 
 const PLATFORMS = ['抖音', '快手', '微博', '微信视频号', 'B站', '小红书', '今日头条', '西瓜视频', '知乎', '其他']
 
-export default function CompareWindow({ materials, onMaterialsChange, onShowToast }: Props) {
+export default function CompareWindow({
+  materials,
+  onMaterialsChange,
+  onShowToast,
+  onAddToChecklist,
+  onAddToInterview
+}: Props) {
   const [newAnnotation, setNewAnnotation] = useState<Record<string, string>>({})
   const warnings = analyzeDifferences(materials)
 
@@ -111,6 +119,48 @@ export default function CompareWindow({ materials, onMaterialsChange, onShowToas
           </span>
         </div>
         <div className="toolbar-right">
+          <button
+            className="btn btn-secondary"
+            onClick={() => {
+              let count = 0
+              materials.forEach(m => {
+                (['editTraces', 'alteredPhrases', 'marketingRewrites'] as AnnotationType[]).forEach(atype => {
+                  m[atype].forEach(text => {
+                    onAddToChecklist(m.platform, m.author, atype, text)
+                    count++
+                  })
+                })
+              })
+              if (count > 0) {
+                onShowToast(`已将全部 ${count} 条标注导入核查清单`)
+              } else {
+                onShowToast('当前没有可导入的标注')
+              }
+            }}
+          >
+            <span>📥</span> 全部导入核查
+          </button>
+          <button
+            className="btn btn-secondary"
+            onClick={() => {
+              let count = 0
+              materials.forEach(m => {
+                (['editTraces', 'alteredPhrases', 'marketingRewrites'] as AnnotationType[]).forEach(atype => {
+                  m[atype].forEach(text => {
+                    onAddToInterview(m.platform, m.author, atype, text)
+                    count++
+                  })
+                })
+              })
+              if (count > 0) {
+                onShowToast(`已将全部 ${count} 条标注导入采访提纲`)
+              } else {
+                onShowToast('当前没有可导入的标注')
+              }
+            }}
+          >
+            <span>📥</span> 全部导入采访
+          </button>
           <button className="btn btn-secondary" onClick={addMaterial}>
             <span>+</span> 添加素材
           </button>
@@ -260,12 +310,35 @@ export default function CompareWindow({ materials, onMaterialsChange, onShowToas
                         <li key={`${atype}-${i}`} className="annotation-item">
                           <span className="annotation-bullet"></span>
                           <span className="annotation-text">{item}</span>
-                          <button
-                            className="annotation-remove"
-                            onClick={() => removeAnnotation(material.id, atype, i)}
-                          >
-                            ✕
-                          </button>
+                          <div className="annotation-actions">
+                            <button
+                              className="action-btn action-to-checklist"
+                              title="加入核查清单"
+                              onClick={() => {
+                                onAddToChecklist(material.platform, material.author, atype, item)
+                                onShowToast('已加入核查清单→多次引用的说法')
+                              }}
+                            >
+                              ✅ 核查
+                            </button>
+                            <button
+                              className="action-btn action-to-interview"
+                              title="加入采访提纲"
+                              onClick={() => {
+                                onAddToInterview(material.platform, material.author, atype, item)
+                                onShowToast('已加入采访提纲')
+                              }}
+                            >
+                              📋 采访
+                            </button>
+                            <button
+                              className="annotation-remove"
+                              onClick={() => removeAnnotation(material.id, atype, i)}
+                              title="删除标注"
+                            >
+                              ✕
+                            </button>
+                          </div>
                         </li>
                       ))}
                     </ul>

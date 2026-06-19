@@ -13,9 +13,11 @@ import {
   createEmptySource,
   createEmptyTextEvidence,
   createEmptyLocation,
-  createEmptyParty
+  createEmptyParty,
+  buildTimeline
 } from '../utils/generator'
 import { v4 as uuidv4 } from 'uuid'
+import type { TimelineItem } from '../types'
 
 interface Props {
   caseInfo: CaseInfo | null
@@ -256,7 +258,17 @@ export default function CaseWindow({
                           type="date"
                           value={src.dateFound}
                           onChange={e => updateItem<SourceItem>('sources', src.id, { dateFound: e.target.value })}
+                          disabled={src.dateUncertain}
+                          style={src.dateUncertain ? { opacity: 0.4 } : undefined}
                         />
+                        <label className="checkbox-inline">
+                          <input
+                            type="checkbox"
+                            checked={src.dateUncertain || false}
+                            onChange={e => updateItem<SourceItem>('sources', src.id, { dateUncertain: e.target.checked })}
+                          />
+                          <span>时间不确定</span>
+                        </label>
                         <label className="checkbox-inline">
                           <input
                             type="checkbox"
@@ -353,7 +365,17 @@ export default function CaseWindow({
                           type="date"
                           value={t.dateFound}
                           onChange={e => updateItem<TextEvidence>('textEvidences', t.id, { dateFound: e.target.value })}
+                          disabled={t.dateUncertain}
+                          style={t.dateUncertain ? { opacity: 0.4 } : undefined}
                         />
+                        <label className="checkbox-inline">
+                          <input
+                            type="checkbox"
+                            checked={t.dateUncertain || false}
+                            onChange={e => updateItem<TextEvidence>('textEvidences', t.id, { dateUncertain: e.target.checked })}
+                          />
+                          <span>时间不确定</span>
+                        </label>
                         <button className="btn-remove" onClick={() => removeItem('textEvidences', t.id)}>✕</button>
                       </div>
                       <textarea
@@ -485,6 +507,28 @@ export default function CaseWindow({
             )}
           </div>
         </div>
+
+        <div className="card timeline-card">
+          <div className="card-header">
+            <h2>🕒 素材时间线</h2>
+            <span className="timeline-hint">按发现时间排列，不确定时间的内容单独标注，方便判断源头</span>
+          </div>
+          {!caseInfo ? (
+            <EmptyState
+              icon="🕒"
+              text="请先录入案件素材"
+              hint="在上方录入视频链接、截图文字、地点、当事人后，这里将自动生成时间线"
+            />
+          ) : buildTimeline(caseInfo).length === 0 ? (
+            <EmptyState
+              icon="📭"
+              text="当前案件暂无有效素材"
+              hint="请确保至少录入一条有内容的视频、文字、地点或当事人"
+            />
+          ) : (
+            <TimelineView items={buildTimeline(caseInfo)} />
+          )}
+        </div>
       </div>
 
       <div className="case-right-panel">
@@ -591,6 +635,78 @@ export default function CaseWindow({
           )}
         </div>
       </div>
+    </div>
+  )
+}
+
+function TimelineView({ items }: { items: TimelineItem[] }) {
+  const kindMeta: Record<TimelineItem['kind'], { icon: string; label: string; color: string }> = {
+    source: { icon: '🎬', label: '视频/素材', color: 'kind-source' },
+    text: { icon: '📝', label: '文字证据', color: 'kind-text' },
+    location: { icon: '📍', label: '地点线索', color: 'kind-location' },
+    party: { icon: '👤', label: '当事人', color: 'kind-party' }
+  }
+
+  const uncertain = items.filter(i => i.dateUncertain)
+  const timeline = items.filter(i => !i.dateUncertain)
+
+  return (
+    <div className="timeline-view">
+      {timeline.length > 0 && (
+        <div className="timeline-section">
+          <div className="timeline-section-title">
+            <span className="dot-blue" /> 已标注时间的素材（按时间由早到晚）
+          </div>
+          <div className="timeline-track">
+            {timeline.map((item, idx) => {
+              const meta = kindMeta[item.kind]
+              const showDate = idx === 0 || timeline[idx - 1].dateLabel !== item.dateLabel
+              return (
+                <div key={item.id} className={`timeline-entry ${meta.color}`}>
+                  {showDate && <div className="timeline-date">{item.dateLabel}</div>}
+                  <div className="timeline-node">
+                    <div className="node-icon">{meta.icon}</div>
+                    <div className="node-line" />
+                  </div>
+                  <div className="timeline-content">
+                    <div className="timeline-title">
+                      <span className="kind-tag">{meta.label}</span>
+                      {item.title}
+                    </div>
+                    <div className="timeline-detail">{item.detail}</div>
+                    <div className="timeline-meta">{item.meta}</div>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
+      {uncertain.length > 0 && (
+        <div className="timeline-section timeline-uncertain">
+          <div className="timeline-section-title">
+            <span className="dot-orange" /> ⚠️ 时间不确定 / 待核实的线索（可能早于以上所有素材）
+          </div>
+          <div className="uncertain-grid">
+            {uncertain.map(item => {
+              const meta = kindMeta[item.kind]
+              return (
+                <div key={item.id} className={`uncertain-card ${meta.color}`}>
+                  <div className="uncertain-head">
+                    <span className="node-icon">{meta.icon}</span>
+                    <span className="kind-tag">{meta.label}</span>
+                    <span className="uncertain-badge">时间不确定</span>
+                  </div>
+                  <div className="uncertain-title">{item.title}</div>
+                  <div className="uncertain-detail">{item.detail}</div>
+                  <div className="uncertain-meta">{item.meta}</div>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
     </div>
   )
 }

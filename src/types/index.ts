@@ -8,6 +8,7 @@ export interface SourceItem {
   description: string
   isEarliest?: boolean
   confidence?: 'high' | 'medium' | 'low'
+  dateUncertain?: boolean
 }
 
 export interface TextEvidence {
@@ -16,6 +17,7 @@ export interface TextEvidence {
   source: string
   dateFound: string
   quotedCount?: number
+  dateUncertain?: boolean
 }
 
 export interface LocationInfo {
@@ -95,6 +97,31 @@ export interface AppState {
   checklist: Checklist | null
   compareMaterials: CompareMaterial[]
   interviewGuide: InterviewGuide | null
+}
+
+export type TimelineItemKind = 'source' | 'text' | 'location' | 'party'
+
+export interface TimelineItem {
+  id: string
+  kind: TimelineItemKind
+  sortKey: string
+  dateLabel: string
+  dateUncertain: boolean
+  title: string
+  detail: string
+  meta: string
+  refId: string
+}
+
+export type CompareAnnotationType = 'editTraces' | 'alteredPhrases' | 'marketingRewrites'
+
+export interface PendingAnnotationImport {
+  materialId: string
+  materialPlatform: string
+  materialAuthor: string
+  annotationType: CompareAnnotationType
+  annotationLabel: string
+  annotationText: string
 }
 
 declare global {
