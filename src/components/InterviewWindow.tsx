@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { CaseInfo, Checklist, InterviewGuide, InterviewQuestion } from '../types'
+import type { CaseInfo, Checklist, InterviewGuide, InterviewQuestion, NewLead } from '../types'
 import { v4 as uuidv4 } from 'uuid'
 
 interface Props {
@@ -10,6 +10,7 @@ interface Props {
   onGenerate: () => void
   onShowToast: (msg: string) => void
   onMarkChecklistItemDone: (category: keyof Checklist, itemId: string, done: boolean) => void
+  onImportNewLead: (lead: NewLead) => void
 }
 
 type CategoryKey = 'confirmed' | 'pending' | 'misleading'
@@ -48,12 +49,15 @@ export default function InterviewWindow({
   onGuideChange,
   onGenerate,
   onShowToast,
-  onMarkChecklistItemDone
+  onMarkChecklistItemDone,
+  onImportNewLead
 }: Props) {
   const [activeCategory, setActiveCategory] = useState<CategoryKey>('pending')
   const [newQuestion, setNewQuestion] = useState('')
   const [newWhoToAsk, setNewWhoToAsk] = useState('')
   const [expandedRefs, setExpandedRefs] = useState<Set<string>>(new Set())
+  const [expandedAnswers, setExpandedAnswers] = useState<Set<string>>(new Set())
+  const [newLeadInputs, setNewLeadInputs] = useState<Record<string, { kind: NewLead['kind']; content: string }>>({})
 
   const toggleRef = (qid: string) => {
     setExpandedRefs(prev => {
@@ -63,9 +67,52 @@ export default function InterviewWindow({
     })
   }
 
+  const toggleAnswer = (qid: string) => {
+    setExpandedAnswers(prev => {
+      const n = new Set(prev)
+      if (n.has(qid)) n.delete(qid); else n.add(qid)
+      return n
+    })
+  }
+
+  const addNewLeadToQuestion = (qid: string) => {
+    const input = newLeadInputs[qid]
+    if (!input || !input.content.trim()) return
+    const lead: NewLead = { id: uuidv4(), kind: input.kind, content: input.content.trim(), imported: false }
+    const q = findQuestionById(qid)
+    if (!q) return
+    const existing = q.newLeads || []
+    updateQuestion(qid, { newLeads: [...existing, lead] })
+    setNewLeadInputs(prev => {
+      const n = { ...prev }
+      delete n[qid]
+      return n
+    })
+  }
+
+  const importLead = (qid: string, leadId: string) => {
+    const q = findQuestionById(qid)
+    if (!q || !q.newLeads) return
+    const lead = q.newLeads.find(l => l.id === leadId)
+    if (!lead || lead.imported) return
+    onImportNewLead(lead)
+    updateQuestion(qid, {
+      newLeads: q.newLeads.map(l => l.id === leadId ? { ...l, imported: true } : l)
+    })
+    onShowToast(`✅ 新线索已导入案件核查（${lead.kind === 'time' ? '时间' : lead.kind === 'location' ? '地点' : lead.kind === 'claim' ? '说法' : '素材'}）`)
+  }
+
   const findLinkedChecklistItem = (q: InterviewQuestion) => {
     if (!q.checklistItemId || !q.checklistCategory || !checklist) return null
     return checklist[q.checklistCategory].find(i => i.id === q.checklistItemId) || null
+  }
+
+  const findQuestionById = (qid: string): InterviewQuestion | null => {
+    if (!interviewGuide) return null
+    return interviewGuide.confirmed.find(q => q.id === qid)
+      || interviewGuide.pending.find(q => q.id === qid)
+      || interviewGuide.misleading.find(q => q.id === qid)
+      || null
   }
 
   const toggleAskedAndSync = (q: InterviewQuestion) => {
@@ -363,6 +410,89 @@ export default function InterviewWindow({
                             )}
                           </div>
                         )}
+
+                        <div className="interview-record">
+                          <button
+                            type="button"
+                            className="linked-toggle"
+                            onClick={() => toggleAnswer(q.id)}
+                          >
+                            {expandedAnswers.has(q.id) ? '▼' : '▶'} 🎙️ 采访记录（点击{expandedAnswers.has(q.id) ? '收起' : '展开'}）
+                            {q.answer && <span className="record-badge has-answer">已记录</span>}
+                            {q.denied && <span className="record-badge denied">对方否认</span>}
+                            {(q.newLeads?.length || 0) > 0 && <span className="record-badge has-leads">+{(q.newLeads || []).length} 条新线索</span>}
+                          </button>
+                          {expandedAnswers.has(q.id) && (
+                            <div className="record-body">
+                              <div className="record-field">
+                                <label>答复摘要：</label>
+                                <textarea
+                                  rows={3}
+                                  placeholder="记录受访者的答复要点……"
+                                  value={q.answer || ''}
+                                  onChange={e => updateQuestion(q.id, { answer: e.target.value })}
+                                />
+                              </div>
+                              <div className="record-field inline">
+                                <label className="checkbox-inline">
+                                  <input
+                                    type="checkbox"
+                                    checked={!!q.denied}
+                                    onChange={e => updateQuestion(q.id, { denied: e.target.checked })}
+                                  />
+                                  <span>对方否认此说法</span>
+                                </label>
+                              </div>
+                              <div className="record-leads">
+                                <label>新线索（采访中新发现的时间/地点/说法/素材）：</label>
+                                {(q.newLeads || []).length > 0 && (
+                                  <div className="leads-list">
+                                    {(q.newLeads || []).map(lead => (
+                                      <div key={lead.id} className={`lead-item ${lead.imported ? 'imported' : ''}`}>
+                                        <span className={`lead-kind kind-${lead.kind}`}>
+                                          {lead.kind === 'time' ? '🕐时间' : lead.kind === 'location' ? '📍地点' : lead.kind === 'claim' ? '💬说法' : '📎素材'}
+                                        </span>
+                                        <span className="lead-content">{lead.content}</span>
+                                        {lead.imported ? (
+                                          <span className="lead-status imported">✅ 已导入</span>
+                                        ) : (
+                                          <button
+                                            type="button"
+                                            className="btn-lead-import"
+                                            onClick={() => importLead(q.id, lead.id)}
+                                          >
+                                            导入到案件核查
+                                          </button>
+                                        )}
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                                <div className="add-lead-row">
+                                  <select
+                                    value={newLeadInputs[q.id]?.kind || 'claim'}
+                                    onChange={e => setNewLeadInputs(prev => ({ ...prev, [q.id]: { ...prev[q.id] || { kind: 'claim', content: '' }, kind: e.target.value as NewLead['kind'] } }))}
+                                  >
+                                    <option value="time">🕐 新时间</option>
+                                    <option value="location">📍 新地点</option>
+                                    <option value="claim">💬 新说法</option>
+                                    <option value="source">📎 新素材</option>
+                                  </select>
+                                  <input
+                                    type="text"
+                                    placeholder="输入新线索内容……"
+                                    value={newLeadInputs[q.id]?.content || ''}
+                                    onChange={e => setNewLeadInputs(prev => ({ ...prev, [q.id]: { kind: prev[q.id]?.kind || 'claim', content: e.target.value } }))}
+                                    onKeyDown={e => { if (e.key === 'Enter') addNewLeadToQuestion(q.id) }}
+                                  />
+                                  <button type="button" className="btn btn-sm btn-secondary" onClick={() => addNewLeadToQuestion(q.id)}>
+                                    + 添加
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          )}
+                        </div>
 
                         <div className="question-actions">
                           {activeCategory !== 'confirmed' && (

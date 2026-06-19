@@ -11,6 +11,7 @@ import type {
   InterviewQuestion,
   CompareMaterial,
   TimelineItem,
+  TimelineItemKind,
   CompareAnnotationType
 } from '../types'
 
@@ -61,7 +62,7 @@ export function createEmptyLocation(): LocationInfo {
     description: '',
     confirmed: false,
     source: '',
-    dateFound: new Date().toISOString().slice(0, 10),
+    dateFound: '',
     dateUncertain: false
   }
 }
@@ -73,7 +74,7 @@ export function createEmptyParty(): PartyInfo {
     role: '',
     source: '',
     contacted: false,
-    dateFound: new Date().toISOString().slice(0, 10),
+    dateFound: '',
     dateUncertain: false
   }
 }
@@ -226,9 +227,88 @@ const UNCERTAIN_SORT_KEY = '9999-99-99'
 export function buildTimeline(caseInfo: CaseInfo): TimelineItem[] {
   const items: TimelineItem[] = []
 
+  const editTracesSet = new Set<string>()
+  const alteredPhrasesSet = new Set<string>()
+  const _compareMaterials: CompareMaterial[] = []
+  void _compareMaterials
+  const quotedCountMap = new Map<string, number>()
+  caseInfo.textEvidences.forEach(t => {
+    if (t.quotedCount && t.quotedCount > 0) quotedCountMap.set(t.id, t.quotedCount)
+  })
+
+  const confirmedLocations = new Set(caseInfo.locations.filter(l => l.confirmed).map(l => l.id))
+
+  const computeSourceScore = (
+    kind: TimelineItemKind,
+    dateUncertain: boolean,
+    refId: string,
+    extra?: { isEarliest?: boolean; confidence?: string; quotedCount?: number; hasEditTraces?: boolean; locConfirmed?: boolean }
+  ): { score: number; reasons: string[] } => {
+    let score = 0
+    const reasons: string[] = []
+
+    if (!dateUncertain) {
+      score += 20
+      reasons.push('时间已确定（+20）')
+    } else {
+      reasons.push('时间不确定（+0）')
+    }
+
+    if (kind === 'source') {
+      if (extra?.isEarliest) {
+        score += 30
+        reasons.push('标记为疑似最早素材（+30）')
+      }
+      if (extra?.confidence === 'high') {
+        score += 15
+        reasons.push('可信度高（+15）')
+      } else if (extra?.confidence === 'medium') {
+        score += 8
+        reasons.push('可信度中（+8）')
+      }
+      if (extra?.hasEditTraces) {
+        score -= 20
+        reasons.push('素材存在剪辑痕迹（-20）')
+      }
+    }
+
+    if (kind === 'text') {
+      const qc = extra?.quotedCount || 0
+      if (qc >= 5) {
+        score += 15
+        reasons.push(`被引用 ${qc} 次，高传播度（+15）`)
+      } else if (qc >= 2) {
+        score += 8
+        reasons.push(`被引用 ${qc} 次（+8）`)
+      }
+    }
+
+    if (kind === 'location') {
+      if (extra?.locConfirmed) {
+        score += 25
+        reasons.push('地点已核实（+25）')
+      } else {
+        score -= 5
+        reasons.push('地点待核实（-5）')
+      }
+    }
+
+    if (kind === 'party') {
+      // party本身不太作为"源头候选"，但确认了联系能提高可信度
+      reasons.push('当事人信息，通常不作为内容源头候选')
+    }
+
+    return { score, reasons }
+  }
+
   caseInfo.sources.forEach(src => {
     const hasContent = src.url.trim() || src.title.trim() || src.description.trim()
     if (!hasContent) return
+    const { score, reasons } = computeSourceScore('source', !!src.dateUncertain || !src.dateFound, src.id, {
+      isEarliest: !!src.isEarliest,
+      confidence: src.confidence,
+      hasEditTraces: editTracesSet.has(src.id)
+    })
     items.push({
       id: uuidv4(),
       kind: 'source',
@@ -238,12 +318,17 @@ export function buildTimeline(caseInfo: CaseInfo): TimelineItem[] {
       title: `【${src.platform}】${src.title || '（无标题素材）'}`,
       detail: src.description || src.url || '（无描述）',
       meta: src.author ? `发布者：${src.author}` : '发布者：匿名',
-      refId: src.id
+      refId: src.id,
+      sourceScore: score,
+      sourceReasons: reasons
     })
   })
 
   caseInfo.textEvidences.forEach(t => {
     if (!t.content.trim()) return
+    const { score, reasons } = computeSourceScore('text', !!t.dateUncertain || !t.dateFound, t.id, {
+      quotedCount: t.quotedCount || 0
+    })
     items.push({
       id: uuidv4(),
       kind: 'text',
@@ -253,39 +338,49 @@ export function buildTimeline(caseInfo: CaseInfo): TimelineItem[] {
       title: `【文字证据】${t.content.slice(0, 32)}${t.content.length > 32 ? '…' : ''}`,
       detail: t.content,
       meta: t.source ? `来源：${t.source}` : '来源：未标注',
-      refId: t.id
+      refId: t.id,
+      sourceScore: score,
+      sourceReasons: reasons
     })
   })
 
   caseInfo.locations.forEach(loc => {
     if (!loc.description.trim()) return
     const uncertain = loc.dateUncertain || !loc.dateFound
+    const { score, reasons } = computeSourceScore('location', uncertain, loc.id, {
+      locConfirmed: loc.confirmed
+    })
     items.push({
       id: uuidv4(),
       kind: 'location',
       sortKey: uncertain ? UNCERTAIN_SORT_KEY : loc.dateFound!,
-      dateLabel: uncertain ? (loc.confirmed ? '地点已确认' : '地点待确认') : loc.dateFound!,
+      dateLabel: uncertain ? (loc.confirmed ? '地点已确认·时间待核' : '地点待确认') : loc.dateFound!,
       dateUncertain: uncertain,
       title: `📍 ${loc.description}${loc.confirmed ? '（已核实）' : ''}`,
       detail: loc.source || '（无来源标注）',
       meta: `时间状态：${uncertain ? '未标注/不确定' : loc.dateFound} · ${loc.confirmed ? '✅ 地点已核实' : '⚠️ 地点待核实'}`,
-      refId: loc.id
+      refId: loc.id,
+      sourceScore: score,
+      sourceReasons: reasons
     })
   })
 
   caseInfo.parties.forEach(p => {
     if (!p.name.trim()) return
     const uncertain = p.dateUncertain || !p.dateFound
+    const { score, reasons } = computeSourceScore('party', uncertain, p.id)
     items.push({
       id: uuidv4(),
       kind: 'party',
       sortKey: uncertain ? UNCERTAIN_SORT_KEY : p.dateFound!,
-      dateLabel: uncertain ? (p.contacted ? '已联系' : '待联系') : p.dateFound!,
+      dateLabel: uncertain ? (p.contacted ? '已联系·时间待核' : '待联系') : p.dateFound!,
       dateUncertain: uncertain,
       title: `👤 ${p.name}${p.role ? `（${p.role}）` : ''}`,
       detail: p.source || '（无来源标注）',
       meta: `时间状态：${uncertain ? '未标注/不确定' : p.dateFound} · ${p.contacted ? '📞 已联系' : '📞 待联系'}`,
-      refId: p.id
+      refId: p.id,
+      sourceScore: score,
+      sourceReasons: reasons
     })
   })
 
@@ -298,6 +393,13 @@ export function buildTimeline(caseInfo: CaseInfo): TimelineItem[] {
   })
 
   return items
+}
+
+export function getSourceCandidates(timeline: TimelineItem[]): TimelineItem[] {
+  return timeline
+    .filter(t => t.kind === 'source' || t.kind === 'text')
+    .filter(t => (t.sourceScore ?? 0) > 0)
+    .sort((a, b) => (b.sourceScore ?? 0) - (a.sourceScore ?? 0))
 }
 
 // ========== 重写：核查清单生成器 ==========

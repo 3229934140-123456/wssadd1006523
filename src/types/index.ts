@@ -91,6 +91,16 @@ export interface InterviewQuestion {
   checklistItemId?: string
   checklistCategory?: keyof Checklist
   askedAndClear?: boolean
+  answer?: string
+  denied?: boolean
+  newLeads?: NewLead[]
+}
+
+export interface NewLead {
+  id: string
+  kind: 'time' | 'location' | 'claim' | 'source'
+  content: string
+  imported: boolean
 }
 
 export type TabKey = 'case' | 'compare' | 'interview' | 'review'
@@ -120,6 +130,8 @@ export interface TimelineItem {
   detail: string
   meta: string
   refId: string
+  sourceScore?: number
+  sourceReasons?: string[]
 }
 
 export type CompareAnnotationType = 'editTraces' | 'alteredPhrases' | 'marketingRewrites'

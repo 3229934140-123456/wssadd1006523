@@ -5,7 +5,8 @@ import type {
   CompareMaterial,
   InterviewGuide,
   CompareAnnotationType,
-  TabKey
+  TabKey,
+  NewLead
 } from './types'
 import { useLocalStorage } from './hooks/useStorage'
 import {
@@ -131,6 +132,50 @@ export default function App() {
         item.id === itemId ? { ...item, checked: done } : item
       )
     })
+  }
+
+  const handleImportNewLead = (lead: NewLead) => {
+    if (!caseInfo) return
+    const now = new Date().toISOString().slice(0, 10)
+    if (lead.kind === 'location') {
+      setCaseInfo({
+        ...caseInfo,
+        locations: [...caseInfo.locations, {
+          id: lead.id,
+          description: lead.content,
+          confirmed: false,
+          source: '采访中新线索',
+          dateFound: '',
+          dateUncertain: true
+        }]
+      })
+    } else if (lead.kind === 'time' || lead.kind === 'claim') {
+      setCaseInfo({
+        ...caseInfo,
+        textEvidences: [...caseInfo.textEvidences, {
+          id: lead.id,
+          content: lead.content,
+          source: '采访中新线索',
+          dateFound: lead.kind === 'time' ? now : '',
+          dateUncertain: true,
+          quotedCount: 1
+        }]
+      })
+    } else {
+      setCaseInfo({
+        ...caseInfo,
+        sources: [...caseInfo.sources, {
+          id: lead.id,
+          url: '',
+          platform: '待补充',
+          dateFound: now,
+          title: lead.content,
+          author: '待补充',
+          description: '由采访中新线索导入',
+          dateUncertain: true
+        }]
+      })
+    }
   }
 
   const handleExport = async () => {
@@ -264,6 +309,7 @@ export default function App() {
             onGenerate={handleGenerateInterview}
             onShowToast={showToast}
             onMarkChecklistItemDone={handleMarkChecklistItemDone}
+            onImportNewLead={handleImportNewLead}
           />
         )}
         {activeTab === 'review' && (
